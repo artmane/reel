@@ -2,33 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Reel</title>
   <style>
     html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+    body { position: fixed; top: 0; left: 0; width: 100%; -webkit-user-select: none; user-select: none; }
 
-    #feed {
-      height: 100vh;
-      height: var(--h, 100vh);
-      overflow-y: scroll;
-      -webkit-overflow-scrolling: touch;
-      scroll-snap-type: y mandatory;
-      -webkit-scroll-snap-type: y mandatory;
-    }
-    #feed::-webkit-scrollbar { display: none; }
-
-    .slide {
-      height: 100vh;
-      height: var(--h, 100vh);
-      scroll-snap-align: start;
+    #stage {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
       background: #000;
+      touch-action: none;
     }
-
+    .layer {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      will-change: transform;
+      -webkit-transform: translate3d(0, 100%, 0);
+      transform: translate3d(0, 100%, 0);
+    }
     video {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
+      pointer-events: none;
     }
     @media (min-aspect-ratio: 1/1) {
       video { object-fit: contain; }
@@ -53,29 +57,44 @@
 </head>
 <body>
   <div id="start">&#9654; Tap to start</div>
-  <div id="feed"></div>
+  <div id="stage"></div>
 
   <script>
-    var feed = document.getElementById("feed");
+    var stage = document.getElementById("stage");
     var start = document.getElementById("start");
-    var COUNT = 3;
-    var MIDDLE = 1;
+    var H = window.innerHeight;
     var started = false;
-    var active = MIDDLE;
+    var busy = false;
+    var SRC = "video.mp4#t=0.001";
 
-    // Set the real screen height (works on older iPhones too)
-    function setHeight() {
-      document.documentElement.style.setProperty("--h", window.innerHeight + "px");
+    function makeLayer() {
+      var el = document.createElement("div");
+      el.className = "layer";
+      var v = document.createElement("video");
+      v.src = SRC;
+      v.loop = true;
+      v.setAttribute("playsinline", "");
+      v.setAttribute("webkit-playsinline", "");
+      v.preload = "auto";
+      el.appendChild(v);
+      stage.appendChild(el);
+      return { el: el, v: v };
     }
-    setHeight();
 
-    for (var i = 0; i < COUNT; i++) {
-      var slide = document.createElement("div");
-      slide.className = "slide";
-      slide.innerHTML = '<video src="video.mp4" loop playsinline webkit-playsinline preload="auto"></video>';
-      feed.appendChild(slide);
+    var layers = [makeLayer(), makeLayer()];
+    var cur = 0;
+
+    function other() { return layers[1 - cur]; }
+    function current() { return layers[cur]; }
+
+    function setT(layer, y, anim) {
+      var s = layer.el.style;
+      var t = anim ? "transform 260ms ease-out" : "none";
+      s.webkitTransition = anim ? "-webkit-transform 260ms ease-out" : "none";
+      s.transition = t;
+      s.webkitTransform = "translate3d(0," + y + "px,0)";
+      s.transform = "translate3d(0," + y + "px,0)";
     }
-    var videos = Array.prototype.slice.call(feed.querySelectorAll("video"));
 
     function safePlay(v) {
       try {
@@ -84,80 +103,121 @@
       } catch (e) {}
     }
 
-    function playOnly(idx, fromStart) {
-      videos.forEach(function (v, j) {
-        if (j === idx) {
-          if (fromStart) { try { v.currentTime = 0; } catch (e) {} }
-          safePlay(v);
-        } else {
-          v.pause();
-        }
-      });
+    function setSize() {
+      H = window.innerHeight;
+      stage.style.height = H + "px";
+      setT(current(), 0, false);
+      setT(other(), H, false);
     }
+    setSize();
+    setT(current(), 0, false);
 
-    // First tap unlocks sound, then plays the visible video
+    // First tap: unlock sound on both videos, then play the visible one
     start.addEventListener("click", function () {
       started = true;
       start.style.display = "none";
-      videos.forEach(function (v, j) {
-        v.muted = false;
-        v.volume = 1;
-        if (j === active) {
-          safePlay(v);
+      layers.forEach(function (L, i) {
+        L.v.muted = false;
+        L.v.volume = 1;
+        if (i === cur) {
+          safePlay(L.v);
         } else {
           var p;
-          try { p = v.play(); } catch (e) {}
-          if (p && p.then) p.then(function () { v.pause(); }).catch(function () {});
-          else v.pause();
+          try { p = L.v.play(); } catch (e) {}
+          if (p && p.then) {
+            p.then(function () { L.v.pause(); try { L.v.currentTime = 0; } catch (e) {} }).catch(function () {});
+          } else {
+            L.v.pause();
+          }
         }
       });
     });
 
-    // New slide visible: restart it from 0:00
-    feed.addEventListener("scroll", function () {
-      var h = feed.clientHeight;
-      if (!h) return;
-      var index = Math.round(feed.scrollTop / h);
-      if (index !== active && index >= 0 && index < COUNT) {
-        active = index;
-        if (started) playOnly(active, true);
-      }
-    });
-
-    // When scrolling settles, jump back to the middle slide invisibly
-    var timer;
-    feed.addEventListener("scroll", function () {
-      clearTimeout(timer);
-      timer = setTimeout(function () {
-        var h = feed.clientHeight;
-        if (!h) return;
-        var index = Math.round(feed.scrollTop / h);
-        if (index === MIDDLE) return;
-
-        var from = videos[index];
-        var to = videos[MIDDLE];
-        try { to.currentTime = from.currentTime; } catch (e) {}
-        from.pause();
-
-        feed.style.scrollSnapType = "none";
-        feed.style.webkitScrollSnapType = "none";
-        feed.scrollTop = MIDDLE * h;
-        active = MIDDLE;
-        if (started) safePlay(to);
-        setTimeout(function () {
-          feed.style.scrollSnapType = "y mandatory";
-          feed.style.webkitScrollSnapType = "y mandatory";
-        }, 50);
-      }, 150);
-    });
-
-    function recenter() {
-      setHeight();
-      setTimeout(function () { feed.scrollTop = MIDDLE * feed.clientHeight; }, 50);
+    // Slide to the other video (dir 1 = next/up, -1 = previous/down)
+    function commit(dir) {
+      busy = true;
+      var from = current();
+      var to = other();
+      try { to.v.currentTime = 0; } catch (e) {}
+      safePlay(to.v);
+      setT(from, -dir * H, true);
+      setT(to, 0, true);
+      setTimeout(function () {
+        from.v.pause();
+        try { from.v.currentTime = 0; } catch (e) {}
+        setT(from, H, false);
+        cur = 1 - cur;
+        busy = false;
+      }, 290);
     }
-    window.addEventListener("load", recenter);
-    window.addEventListener("resize", recenter);
-    window.addEventListener("orientationchange", recenter);
+
+    // Used by mouse wheel / arrow keys
+    function go(dir) {
+      if (!started || busy) return;
+      setT(other(), dir * H, false);
+      other().el.offsetHeight; // force layout so the animation starts from here
+      commit(dir);
+    }
+
+    // Touch dragging
+    var y0 = 0, t0 = 0, dragging = false, dir = 0, dy = 0;
+
+    stage.addEventListener("touchstart", function (e) {
+      if (!started || busy) return;
+      var t = e.touches[0];
+      y0 = t.clientY;
+      t0 = Date.now();
+      dragging = true;
+      dir = 0;
+      dy = 0;
+    }, false);
+
+    stage.addEventListener("touchmove", function (e) {
+      e.preventDefault();
+      if (!dragging) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy === 0) return;
+      var d = dy < 0 ? 1 : -1;
+      if (d !== dir) {
+        dir = d;
+        setT(other(), dir * H, false);
+      }
+      setT(current(), dy, false);
+      setT(other(), dir * H + dy, false);
+    }, { passive: false });
+
+    function endTouch() {
+      if (!dragging) return;
+      dragging = false;
+      if (!dir) return;
+      var dist = Math.abs(dy);
+      var speed = dist / Math.max(1, Date.now() - t0);
+      if (dist > H * 0.2 || (speed > 0.4 && dist > 20)) {
+        commit(dir);
+      } else {
+        setT(current(), 0, true);
+        setT(other(), dir * H, true);
+      }
+    }
+    stage.addEventListener("touchend", endTouch, false);
+    stage.addEventListener("touchcancel", endTouch, false);
+
+    // Desktop: wheel and arrow keys
+    var wheelLock = false;
+    window.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      if (wheelLock || Math.abs(e.deltaY) < 10) return;
+      wheelLock = true;
+      go(e.deltaY > 0 ? 1 : -1);
+      setTimeout(function () { wheelLock = false; }, 450);
+    }, { passive: false });
+    window.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") go(1);
+      if (e.key === "ArrowUp") go(-1);
+    });
+
+    window.addEventListener("resize", setSize);
+    window.addEventListener("orientationchange", function () { setTimeout(setSize, 200); });
   </script>
 </body>
 </html>
