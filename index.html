@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Reel</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
 
     #feed {
-      height: 100dvh;
+      height: 100vh;
+      height: var(--h, 100vh);
       overflow-y: scroll;
+      -webkit-overflow-scrolling: touch;
       scroll-snap-type: y mandatory;
-      overscroll-behavior: contain;
-      scrollbar-width: none;
+      -webkit-scroll-snap-type: y mandatory;
     }
     #feed::-webkit-scrollbar { display: none; }
 
     .slide {
-      height: 100dvh;
+      height: 100vh;
+      height: var(--h, 100vh);
       scroll-snap-align: start;
-      scroll-snap-stop: always;
       background: #000;
     }
 
@@ -35,102 +36,128 @@
 
     #start {
       position: fixed;
-      inset: 0;
+      top: 0; left: 0; right: 0; bottom: 0;
       z-index: 10;
+      display: -webkit-flex;
       display: flex;
+      -webkit-align-items: center;
       align-items: center;
+      -webkit-justify-content: center;
       justify-content: center;
       background: #000;
       color: #fff;
-      font: 600 22px system-ui, sans-serif;
+      font: 600 22px -apple-system, system-ui, sans-serif;
       cursor: pointer;
     }
   </style>
 </head>
 <body>
-  <div id="start">▶ Tap to start</div>
+  <div id="start">&#9654; Tap to start</div>
   <div id="feed"></div>
 
   <script>
-    // Three identical slides: previous, current, next.
-    // After every swipe we quietly move back to the middle one, so you can
-    // swipe up or down forever and never reach an end.
-    const feed = document.getElementById("feed");
-    const start = document.getElementById("start");
-    const COUNT = 3;
-    const MIDDLE = 1;
-    let started = false;
-    let active = MIDDLE;
+    var feed = document.getElementById("feed");
+    var start = document.getElementById("start");
+    var COUNT = 3;
+    var MIDDLE = 1;
+    var started = false;
+    var active = MIDDLE;
 
-    for (let i = 0; i < COUNT; i++) {
-      const slide = document.createElement("div");
+    // Set the real screen height (works on older iPhones too)
+    function setHeight() {
+      document.documentElement.style.setProperty("--h", window.innerHeight + "px");
+    }
+    setHeight();
+
+    for (var i = 0; i < COUNT; i++) {
+      var slide = document.createElement("div");
       slide.className = "slide";
-      slide.innerHTML = '<video src="video.mp4" loop playsinline preload="auto"></video>';
+      slide.innerHTML = '<video src="video.mp4" loop playsinline webkit-playsinline preload="auto"></video>';
       feed.appendChild(slide);
     }
-    const videos = [...feed.querySelectorAll("video")];
+    var videos = Array.prototype.slice.call(feed.querySelectorAll("video"));
 
-    function playOnly(i, fromStart) {
-      videos.forEach((v, j) => {
-        if (j === i) {
-          if (fromStart) v.currentTime = 0;
-          v.play().catch(() => {});
+    function safePlay(v) {
+      try {
+        var p = v.play();
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+
+    function playOnly(idx, fromStart) {
+      videos.forEach(function (v, j) {
+        if (j === idx) {
+          if (fromStart) { try { v.currentTime = 0; } catch (e) {} }
+          safePlay(v);
         } else {
           v.pause();
         }
       });
     }
 
-    // First tap unlocks sound on every video, then plays the visible one
-    start.addEventListener("click", () => {
+    // First tap unlocks sound, then plays the visible video
+    start.addEventListener("click", function () {
       started = true;
-      videos.forEach((v) => {
+      start.style.display = "none";
+      videos.forEach(function (v, j) {
         v.muted = false;
         v.volume = 1;
-        v.play().then(() => { if (v !== videos[active]) v.pause(); }).catch(() => {});
+        if (j === active) {
+          safePlay(v);
+        } else {
+          var p;
+          try { p = v.play(); } catch (e) {}
+          if (p && p.then) p.then(function () { v.pause(); }).catch(function () {});
+          else v.pause();
+        }
       });
-      start.style.display = "none";
     });
 
-    // When a new slide becomes the visible one, restart it from 0:00
-    feed.addEventListener("scroll", () => {
-      const h = feed.clientHeight;
-      const index = Math.round(feed.scrollTop / h);
+    // New slide visible: restart it from 0:00
+    feed.addEventListener("scroll", function () {
+      var h = feed.clientHeight;
+      if (!h) return;
+      var index = Math.round(feed.scrollTop / h);
       if (index !== active && index >= 0 && index < COUNT) {
         active = index;
         if (started) playOnly(active, true);
       }
     });
 
-    // When scrolling settles, hand off to the middle slide invisibly:
-    // copy the playback position, then jump back to the middle.
-    let timer;
-    feed.addEventListener("scroll", () => {
+    // When scrolling settles, jump back to the middle slide invisibly
+    var timer;
+    feed.addEventListener("scroll", function () {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        const h = feed.clientHeight;
-        const index = Math.round(feed.scrollTop / h);
+      timer = setTimeout(function () {
+        var h = feed.clientHeight;
+        if (!h) return;
+        var index = Math.round(feed.scrollTop / h);
         if (index === MIDDLE) return;
 
-        const from = videos[index];
-        const to = videos[MIDDLE];
-        to.currentTime = from.currentTime;
+        var from = videos[index];
+        var to = videos[MIDDLE];
+        try { to.currentTime = from.currentTime; } catch (e) {}
         from.pause();
 
         feed.style.scrollSnapType = "none";
+        feed.style.webkitScrollSnapType = "none";
         feed.scrollTop = MIDDLE * h;
         active = MIDDLE;
-        if (started) to.play().catch(() => {});
-        requestAnimationFrame(() => { feed.style.scrollSnapType = "y mandatory"; });
+        if (started) safePlay(to);
+        setTimeout(function () {
+          feed.style.scrollSnapType = "y mandatory";
+          feed.style.webkitScrollSnapType = "y mandatory";
+        }, 50);
       }, 150);
     });
 
-    window.addEventListener("load", () => {
-      feed.scrollTop = MIDDLE * feed.clientHeight;
-    });
-    window.addEventListener("resize", () => {
-      feed.scrollTop = MIDDLE * feed.clientHeight;
-    });
+    function recenter() {
+      setHeight();
+      setTimeout(function () { feed.scrollTop = MIDDLE * feed.clientHeight; }, 50);
+    }
+    window.addEventListener("load", recenter);
+    window.addEventListener("resize", recenter);
+    window.addEventListener("orientationchange", recenter);
   </script>
 </body>
 </html>
